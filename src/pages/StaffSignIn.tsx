@@ -1,0 +1,9 @@
+import { Auth } from '@supabase/auth-ui-react';
+import { ThemeSupa } from '@supabase/auth-ui-shared';
+import { Activity, ArrowLeft, ShieldCheck } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { supabase } from '@/integrations/supabase/client';
+
+export default function StaffSignIn() {
+  return <main className="auth-page"><section className="auth-side"><Link className="auth-brand" to="/"><span><Activity size={21}/></span><b>CareLedger</b></Link><div className="auth-message"><div className="auth-pulse"><ShieldCheck size={28}/></div><span>STAFF WORKSPACE</span><h1>Care for your<br/>clinic, <em>connected.</em></h1><p>Sign in to manage patient records, appointments, prescriptions and billing.</p><div className="auth-stats"><span><b>10</b> sample records</span><span><b>6</b> connected tables</span></div></div><div className="auth-footnote">Secure access for authorized clinic staff</div></section><section className="auth-form-side"><div className="auth-card"><Link className="back-link" to="/"><ArrowLeft size={16}/> Back to demo</Link><span className="auth-kicker">STAFF ACCESS</span><h2>Welcome to your workspace</h2><p>Sign in or create a staff account to unlock record management.</p><Auth supabaseClient={supabase} view="sign_in" redirectTo={new URL('/auth/callback', window.location.origin).href} providers={[]} appearance={{ theme: ThemeSupa, variables: { default: { colors: { brand: '#117c78', brandAccent: '#0d6b68', inputBorder: '#dfe8e2', inputBorderHover: '#83b6a2', inputBorderFocus: '#117c78', inputText: '#29423a', inputLabelText: '#52645e' }, radii: { inputBorderRadius: '9px', buttonBorderRadius: '9px' } } }, className: { button: 'auth-custom-button' } }} theme="light"/><div className="auth-note"><ShieldCheck size={15}/> Demo records are viewable without signing in. Staff access is required to create or change records.</div></div></section></main>;
+}

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Activity, ArrowDownRight, ArrowUpRight, Bell, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock3, FileText, LayoutDashboard, Menu, MoreHorizontal, Pill, Plus, Search, Settings2, ShieldCheck, Stethoscope, Users, X } from 'lucide-react';
 import { HelpButton } from '@/components/HelpButton';
+import { useNavigate } from 'react-router-dom';
+import { useSession } from '@/contexts/SessionContext';
 
 type Patient = { id: string; full_name: string; phone: string | null };
 type Doctor = { id: string; full_name: string; specialization: string };
@@ -20,6 +22,8 @@ const money = (amount: number) => new Intl.NumberFormat('en-US', { style: 'curre
 const dateLabel = (value: string) => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 export default function Index() {
+  const navigate = useNavigate();
+  const { session } = useSession();
   const [section, setSection] = useState<Section>('Overview');
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [patients, setPatients] = useState<PatientRow[]>([]);
@@ -49,7 +53,7 @@ export default function Index() {
     setDoctors((d.data || []) as DoctorRow[]); setBills((b.data || []) as unknown as Bill[]);
     setPrescriptions((rx.data || []) as unknown as typeof prescriptions); setLoading(false);
   };
-  useEffect(() => { void refresh(); }, []);
+  useEffect(() => { void refresh(); }, [session]);
   useEffect(() => { document.body.classList.toggle('compact-mode', compactMode); }, [compactMode]);
 
   const filteredPatients = useMemo(() => patients.filter(p => `${p.full_name} ${p.email || ''} ${p.phone || ''}`.toLowerCase().includes(query.toLowerCase())), [patients, query]);
@@ -74,10 +78,10 @@ export default function Index() {
     if (error) { setNotice(error.message); return; }
     setModal(null); setNotice('Record saved successfully.'); await refresh();
   };
-  const removePatient = async (id: string) => { if (!window.confirm('Delete this patient record?')) return; const { error } = await supabase.from('patients').delete().eq('id', id); setNotice(error ? error.message : 'Patient record deleted.'); await refresh(); };
-  const setAppointmentStatus = async (id: string, status: string) => { const { error } = await supabase.from('appointments').update({ status }).eq('id', id); setNotice(error ? error.message : `Appointment marked ${status.toLowerCase()}.`); await refresh(); };
+  const removePatient = async (id: string) => { if (!session) { navigate('/staff-sign-in'); return; } if (!window.confirm('Delete this patient record?')) return; const { error } = await supabase.from('patients').delete().eq('id', id); setNotice(error ? error.message : 'Patient record deleted.'); await refresh(); };
+  const setAppointmentStatus = async (id: string, status: string) => { if (!session) { navigate('/staff-sign-in'); return; } const { error } = await supabase.from('appointments').update({ status }).eq('id', id); setNotice(error ? error.message : `Appointment marked ${status.toLowerCase()}.`); await refresh(); };
 
-  const actionButton = (label: string, kind: NonNullable<typeof modal> = 'appointment') => <button className="button-primary" onClick={() => setModal(kind)}><Plus size={17} />{label}</button>;
+  const actionButton = (label: string, kind: NonNullable<typeof modal> = 'appointment') => <button className="button-primary" onClick={() => session ? setModal(kind) : navigate('/staff-sign-in')}><Plus size={17} />{label}</button>;
   return <div className="app-shell">
     {mobileOpen && <button className="mobile-scrim" onClick={() => setMobileOpen(false)} aria-label="Close navigation" />}
     <aside className={`sidebar ${mobileOpen ? 'sidebar-open' : ''}`}>
@@ -85,8 +89,9 @@ export default function Index() {
       <div className="workspace-label">WORKSPACE</div><nav className="nav-list">{nav.map(({ label, icon: Icon }) => <button key={label} className={`nav-item ${section === label ? 'nav-active' : ''}`} onClick={() => { setSection(label); setQuery(''); setMobileOpen(false); }}><Icon size={18} /><span>{label}</span>{label === 'Appointments' && <span className="nav-count">{todaysAppointments.length}</span>}</button>)}</nav>
       <div className="sidebar-bottom"><div className="secure-note"><ShieldCheck size={17} /><span>Secure workspace</span><span className="live-dot" /></div><button className={`nav-item settings-item ${section === 'Settings' ? 'nav-active' : ''}`} onClick={() => { setSection('Settings'); setMobileOpen(false); }}><Settings2 size={18} /><span>Settings</span></button><button className={`nav-item settings-item ${section === 'Help' ? 'nav-active' : ''}`} onClick={() => { setSection('Help'); setMobileOpen(false); }}><FileText size={18} /><span>Help center</span></button><div className="profile"><div className="profile-avatar">LI</div><div><b>Likitha</b><span>Clinic administrator</span></div><MoreHorizontal size={20} /></div></div>
     </aside>
-    <main className="main-area"><header className="topbar"><button className="mobile-menu" onClick={() => setMobileOpen(true)}><Menu size={21} /></button><div className="breadcrumb">CareLedger <span>/</span> <b>{section}</b></div><div className="topbar-actions"><div className="search-box"><Search size={17} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search anything..." /><kbd>⌘ K</kbd></div><button className="icon-button notification" aria-label="Notifications"><Bell size={19} /><i /></button><div className="top-divider" /><div className="today-label"><span>Today</span><b>{new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</b></div></div></header>
+    <main className="main-area"><header className="topbar"><button className="mobile-menu" onClick={() => setMobileOpen(true)}><Menu size={21} /></button><div className="breadcrumb">CareLedger <span>/</span> <b>{section}</b></div><div className="topbar-actions"><div className="search-box"><Search size={17} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search anything..." /><kbd>⌘ K</kbd></div><button className="icon-button notification" aria-label="Notifications"><Bell size={19} /><i /></button><button className="staff-access-button" onClick={() => session ? void supabase.auth.signOut() : navigate('/staff-sign-in')}>{session ? 'Sign out' : 'Staff sign in'}</button><div className="top-divider" /><div className="today-label"><span>Today</span><b>{new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</b></div></div></header>
       <div className="page-content">
+        {!session && <div className="demo-banner"><ShieldCheck size={16}/><span><b>Demo view</b> · Sample data is visible; staff sign-in is needed to create or edit records.</span><button onClick={() => navigate('/staff-sign-in')}>Unlock staff tools <ChevronRight size={14}/></button></div>}
         {notice && <div className={`notice ${notice.startsWith('Database:') || notice.includes('violates') ? 'notice-error' : ''}`} role="status">{notice}<button onClick={() => setNotice('')}><X size={15} /></button></div>}
         <section className="welcome-row"><div><div className="eyebrow"><span className="live-dot" /> THURSDAY, {new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }).toUpperCase()}</div><h1>{section === 'Overview' ? <>Good morning, <em>Likitha</em></> : section}</h1><p>{section === 'Overview' ? 'Here’s what’s happening at your clinic today.' : `Manage your clinic’s ${section.toLowerCase()} records.`}</p></div><div className="header-actions">{actionButton(section === 'Overview' ? 'New appointment' : `Add ${section === 'Patients' ? 'patient' : section === 'Doctors' ? 'doctor' : section === 'Billing' ? 'bill' : section === 'Prescriptions' ? 'prescription' : 'appointment'}`, section === 'Patients' ? 'patient' : section === 'Doctors' ? 'doctor' : section === 'Billing' ? 'bill' : section === 'Prescriptions' ? 'prescription' : 'appointment')}<button className="more-button"><MoreHorizontal size={20} /></button></div></section>
         {section === 'Overview' && <><section className="stat-grid">
