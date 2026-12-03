@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Activity, ArrowDownRight, ArrowUpRight, Bell, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock3, FileText, LayoutDashboard, Menu, MoreHorizontal, Pill, Plus, Search, Settings2, ShieldCheck, Stethoscope, Users, X } from 'lucide-react';
+import { HelpButton } from '@/components/HelpButton';
 
 type Patient = { id: string; full_name: string; phone: string | null };
 type Doctor = { id: string; full_name: string; specialization: string };
@@ -8,7 +9,7 @@ type Appointment = { id: string; patient_id: string; doctor_id: string; schedule
 type PatientRow = { id: string; full_name: string; date_of_birth: string | null; gender: string | null; phone: string | null; email: string | null; address: string | null };
 type DoctorRow = { id: string; full_name: string; specialization: string; phone: string | null; email: string | null; consultation_fee: number };
 type Bill = { id: string; amount: number; status: string; issued_at: string; appointments?: { patients?: Patient; doctors?: Doctor } };
-type Section = 'Overview' | 'Appointments' | 'Patients' | 'Doctors' | 'Prescriptions' | 'Billing';
+type Section = 'Overview' | 'Appointments' | 'Patients' | 'Doctors' | 'Prescriptions' | 'Billing' | 'Settings' | 'Help';
 
 const nav: { label: Section; icon: typeof LayoutDashboard }[] = [
   { label: 'Overview', icon: LayoutDashboard }, { label: 'Appointments', icon: CalendarDays }, { label: 'Patients', icon: Users },
@@ -30,6 +31,9 @@ export default function Index() {
   const [notice, setNotice] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [compactMode, setCompactMode] = useState(() => localStorage.getItem('careledger-compact') === 'true');
+  const [remindersEnabled, setRemindersEnabled] = useState(() => localStorage.getItem('careledger-reminders') !== 'false');
+  const [helpQuery, setHelpQuery] = useState('');
 
   const refresh = async () => {
     const [a, p, d, b, rx] = await Promise.all([
@@ -46,6 +50,7 @@ export default function Index() {
     setPrescriptions((rx.data || []) as unknown as typeof prescriptions); setLoading(false);
   };
   useEffect(() => { void refresh(); }, []);
+  useEffect(() => { document.body.classList.toggle('compact-mode', compactMode); }, [compactMode]);
 
   const filteredPatients = useMemo(() => patients.filter(p => `${p.full_name} ${p.email || ''} ${p.phone || ''}`.toLowerCase().includes(query.toLowerCase())), [patients, query]);
   const filteredAppointments = useMemo(() => appointments.filter(a => `${a.patients?.full_name || ''} ${a.doctors?.full_name || ''} ${a.status}`.toLowerCase().includes(query.toLowerCase())), [appointments, query]);
@@ -78,7 +83,7 @@ export default function Index() {
     <aside className={`sidebar ${mobileOpen ? 'sidebar-open' : ''}`}>
       <div className="brand"><div className="brand-icon"><Activity size={22} strokeWidth={2.6} /></div><div><b>CareLedger</b><span>CLINIC OPERATIONS</span></div><button className="mobile-close" onClick={() => setMobileOpen(false)}><X size={19} /></button></div>
       <div className="workspace-label">WORKSPACE</div><nav className="nav-list">{nav.map(({ label, icon: Icon }) => <button key={label} className={`nav-item ${section === label ? 'nav-active' : ''}`} onClick={() => { setSection(label); setQuery(''); setMobileOpen(false); }}><Icon size={18} /><span>{label}</span>{label === 'Appointments' && <span className="nav-count">{todaysAppointments.length}</span>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="secure-note"><ShieldCheck size={17} /><span>Secure workspace</span><span className="live-dot" /></div><button className="nav-item settings-item"><Settings2 size={18} /><span>Settings</span></button><div className="profile"><div className="profile-avatar">AM</div><div><b>Alex Morgan</b><span>Clinic administrator</span></div><MoreHorizontal size={20} /></div></div>
+      <div className="sidebar-bottom"><div className="secure-note"><ShieldCheck size={17} /><span>Secure workspace</span><span className="live-dot" /></div><button className={`nav-item settings-item ${section === 'Settings' ? 'nav-active' : ''}`} onClick={() => { setSection('Settings'); setMobileOpen(false); }}><Settings2 size={18} /><span>Settings</span></button><button className={`nav-item settings-item ${section === 'Help' ? 'nav-active' : ''}`} onClick={() => { setSection('Help'); setMobileOpen(false); }}><FileText size={18} /><span>Help center</span></button><div className="profile"><div className="profile-avatar">AM</div><div><b>Alex Morgan</b><span>Clinic administrator</span></div><MoreHorizontal size={20} /></div></div>
     </aside>
     <main className="main-area"><header className="topbar"><button className="mobile-menu" onClick={() => setMobileOpen(true)}><Menu size={21} /></button><div className="breadcrumb">CareLedger <span>/</span> <b>{section}</b></div><div className="topbar-actions"><div className="search-box"><Search size={17} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search anything..." /><kbd>⌘ K</kbd></div><button className="icon-button notification" aria-label="Notifications"><Bell size={19} /><i /></button><div className="top-divider" /><div className="today-label"><span>Today</span><b>{new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</b></div></div></header>
       <div className="page-content">
@@ -94,9 +99,12 @@ export default function Index() {
         {section === 'Doctors' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Care team</h2><p>{doctors.length} doctors in your clinic</p></div>{actionButton('Add doctor', 'doctor')}</div><DoctorTable rows={doctors} /></section>}
         {section === 'Prescriptions' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Prescriptions</h2><p>Diagnoses and care notes linked to appointments</p></div>{actionButton('Add prescription', 'prescription')}</div><PrescriptionTable rows={prescriptions} /></section>}
         {section === 'Billing' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Billing records</h2><p>{bills.length} invoices · {money(revenue)} collected</p></div>{actionButton('Create bill', 'bill')}</div><BillingTable rows={bills} /></section>}
+        {section === 'Settings' && <section className="panel settings-card"><div className="panel-heading"><div><h2>Workspace preferences</h2><p>Personalize your CareLedger experience</p></div><span className="settings-badge"><Settings2 size={15} /> Preferences</span></div><div className="settings-option"><div><b>Compact tables</b><span>Reduce row spacing to show more records at once.</span></div><button className={`toggle-switch ${compactMode ? 'toggle-on' : ''}`} role="switch" aria-checked={compactMode} onClick={() => { const next = !compactMode; setCompactMode(next); localStorage.setItem('careledger-compact', String(next)); document.body.classList.toggle('compact-mode', next); }}><i /></button></div><div className="settings-option"><div><b>Appointment reminders</b><span>Show schedule reminders in your clinic workspace.</span></div><button className={`toggle-switch ${remindersEnabled ? 'toggle-on' : ''}`} role="switch" aria-checked={remindersEnabled} onClick={() => { const next = !remindersEnabled; setRemindersEnabled(next); localStorage.setItem('careledger-reminders', String(next)); setNotice(`Appointment reminders ${next ? 'enabled' : 'paused'}.`); }}><i /></button></div><div className="settings-option"><div><b>Workspace access</b><span>Clinic records are protected by database access policies.</span></div><span className="access-tag"><ShieldCheck size={14} /> Protected</span></div><div className="settings-footer"><span>Preferences are saved on this device.</span><button className="button-secondary" onClick={() => { setCompactMode(false); setRemindersEnabled(true); localStorage.removeItem('careledger-compact'); localStorage.removeItem('careledger-reminders'); document.body.classList.remove('compact-mode'); setNotice('Preferences restored to defaults.'); }}>Reset preferences</button></div></section>}
+        {section === 'Help' && <section className="help-wrap"><div className="help-hero"><div><span className="help-kicker">CARELEDGER SUPPORT</span><h2>How can we help<br/>your clinic today?</h2><p>Browse quick answers for your daily workflows.</p><label className="help-search"><Search size={18}/><input value={helpQuery} onChange={e => setHelpQuery(e.target.value)} placeholder="Search help topics..."/></label></div><div className="help-hero-art"><div className="help-art-circle"><Activity size={45}/></div><i/><i/></div></div><div className="help-content"><div className="help-topics"><h3>Popular topics</h3>{[{title:'How do I add a patient?', body:'Open Patients in the sidebar, choose Add patient, enter the required name and save.'},{title:'How do I schedule an appointment?', body:'Choose Appointments or New appointment, select a patient and doctor, then choose a date and time.'},{title:'Where can I create a bill?', body:'Open Billing and choose Create bill. Select an appointment, enter the amount and payment status, then save.'},{title:'How do prescriptions work?', body:'Open Prescriptions and link a diagnosis to an existing appointment. Add extra details in the notes field.'}].filter(item => `${item.title} ${item.body}`.toLowerCase().includes(helpQuery.toLowerCase())).map(item => <details className="help-faq" key={item.title}><summary>{item.title}<ChevronDown size={17}/></summary><p>{item.body}</p></details>)}{helpQuery && !['patient','appointment','bill','prescription'].some(word => word.includes(helpQuery.toLowerCase()) || helpQuery.toLowerCase().includes(word)) && <p className="help-empty">No matching articles. Try patient, appointment, bill or prescription.</p>}</div><aside className="contact-card"><div className="contact-icon"><Bell size={18}/></div><h3>Still need a hand?</h3><p>Contact your support team with a description of the workflow you need help with.</p><a className="button-primary" href="mailto:support@careledger.example?subject=CareLedger%20support">Contact support <ChevronRight size={16}/></a><span>Typically replies within one business day</span></aside></div></section>}
         <footer className="footer"><span>© 2025 CareLedger Health Systems</span><span><i className="live-dot" /> All systems operational</span></footer>
       </div>
     </main>
+    <HelpButton onClick={() => { setSection('Help'); setMobileOpen(false); }} />
     {modal && <Modal type={modal} patients={patients} doctors={doctors} appointments={appointments} onClose={() => setModal(null)} onSave={save} />}
   </div>;
 }
