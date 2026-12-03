@@ -8,6 +8,10 @@ export default defineConfig(() => ({
     host: "::",
     port: 8080,
   },
+  preview: {
+    host: "0.0.0.0",
+    allowedHosts: ["care-ledger-kpkl.onrender.com"],
+  },
   plugins: [dyadComponentTagger(), react()],
   resolve: {
     alias: {
