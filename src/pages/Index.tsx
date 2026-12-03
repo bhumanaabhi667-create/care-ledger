@@ -1,19 +1,124 @@
-// Update this page (the content is just a fallback if you fail to update the page)
+import { useEffect, useMemo, useState } from 'react';
+import { supabase } from '@/integrations/supabase/client';
+import { Activity, ArrowDownRight, ArrowUpRight, Bell, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock3, FileText, LayoutDashboard, Menu, MoreHorizontal, Pill, Plus, Search, Settings2, ShieldCheck, Stethoscope, Users, X } from 'lucide-react';
 
-import { MadeWithDyad } from "@/components/made-with-dyad";
+type Patient = { id: string; full_name: string; phone: string | null };
+type Doctor = { id: string; full_name: string; specialization: string };
+type Appointment = { id: string; patient_id: string; doctor_id: string; scheduled_at: string; status: string; reason: string | null; patients?: Patient; doctors?: Doctor };
+type PatientRow = { id: string; full_name: string; date_of_birth: string | null; gender: string | null; phone: string | null; email: string | null; address: string | null };
+type DoctorRow = { id: string; full_name: string; specialization: string; phone: string | null; email: string | null; consultation_fee: number };
+type Bill = { id: string; amount: number; status: string; issued_at: string; appointments?: { patients?: Patient; doctors?: Doctor } };
+type Section = 'Overview' | 'Appointments' | 'Patients' | 'Doctors' | 'Prescriptions' | 'Billing';
 
-const Index = () => {
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-100">
-      <div className="text-center">
-        <h1 className="text-4xl font-bold mb-4">Welcome to Your Blank App</h1>
-        <p className="text-xl text-gray-600">
-          Start building your amazing project here!
-        </p>
+const nav: { label: Section; icon: typeof LayoutDashboard }[] = [
+  { label: 'Overview', icon: LayoutDashboard }, { label: 'Appointments', icon: CalendarDays }, { label: 'Patients', icon: Users },
+  { label: 'Doctors', icon: Stethoscope }, { label: 'Prescriptions', icon: ClipboardList }, { label: 'Billing', icon: FileText },
+];
+const initials = (name = '') => name.split(' ').map(part => part[0]).slice(0, 2).join('').toUpperCase();
+const money = (amount: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(amount || 0);
+const dateLabel = (value: string) => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
+export default function Index() {
+  const [section, setSection] = useState<Section>('Overview');
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [patients, setPatients] = useState<PatientRow[]>([]);
+  const [doctors, setDoctors] = useState<DoctorRow[]>([]);
+  const [bills, setBills] = useState<Bill[]>([]);
+  const [prescriptions, setPrescriptions] = useState<{ id: string; diagnosis: string; prescribed_at: string; appointments?: { patients?: Patient; doctors?: Doctor } }[]>([]);
+  const [query, setQuery] = useState('');
+  const [modal, setModal] = useState<'appointment' | 'patient' | 'doctor' | 'prescription' | 'bill' | null>(null);
+  const [notice, setNotice] = useState('');
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  const refresh = async () => {
+    const [a, p, d, b, rx] = await Promise.all([
+      supabase.from('appointments').select('id,patient_id,doctor_id,scheduled_at,status,reason,patients(id,full_name,phone),doctors(id,full_name,specialization)').order('scheduled_at', { ascending: false }).limit(60),
+      supabase.from('patients').select('*').order('created_at', { ascending: false }).limit(100),
+      supabase.from('doctors').select('*').order('full_name'),
+      supabase.from('bills').select('id,amount,status,issued_at,appointments(patients(id,full_name,phone),doctors(id,full_name,specialization))').order('created_at', { ascending: false }).limit(60),
+      supabase.from('prescriptions').select('id,diagnosis,prescribed_at,appointments(patients(id,full_name,phone),doctors(id,full_name,specialization))').order('created_at', { ascending: false }).limit(60),
+    ]);
+    const err = a.error || p.error || d.error || b.error || rx.error;
+    if (err) setNotice(`Database: ${err.message}`);
+    setAppointments((a.data || []) as unknown as Appointment[]); setPatients((p.data || []) as PatientRow[]);
+    setDoctors((d.data || []) as DoctorRow[]); setBills((b.data || []) as unknown as Bill[]);
+    setPrescriptions((rx.data || []) as unknown as typeof prescriptions); setLoading(false);
+  };
+  useEffect(() => { void refresh(); }, []);
+
+  const filteredPatients = useMemo(() => patients.filter(p => `${p.full_name} ${p.email || ''} ${p.phone || ''}`.toLowerCase().includes(query.toLowerCase())), [patients, query]);
+  const filteredAppointments = useMemo(() => appointments.filter(a => `${a.patients?.full_name || ''} ${a.doctors?.full_name || ''} ${a.status}`.toLowerCase().includes(query.toLowerCase())), [appointments, query]);
+  const today = new Date().toISOString().slice(0, 10);
+  const todaysAppointments = appointments.filter(a => a.scheduled_at.slice(0, 10) === today);
+  const pendingBills = bills.filter(b => b.status !== 'Paid');
+  const revenue = bills.filter(b => b.status === 'Paid').reduce((total, bill) => total + Number(bill.amount), 0);
+
+  const save = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const text = (key: string) => String(form.get(key) || '').trim();
+    let table = '';
+    let payload: Record<string, unknown> = {};
+    if (modal === 'patient') { table = 'patients'; payload = { full_name: text('full_name'), date_of_birth: text('date_of_birth') || null, gender: text('gender') || null, phone: text('phone') || null, email: text('email') || null, address: text('address') || null }; }
+    if (modal === 'doctor') { table = 'doctors'; payload = { full_name: text('full_name'), specialization: text('specialization'), phone: text('phone') || null, email: text('email') || null, consultation_fee: Number(text('consultation_fee') || 0) }; }
+    if (modal === 'appointment') { table = 'appointments'; payload = { patient_id: text('patient_id'), doctor_id: text('doctor_id'), scheduled_at: new Date(text('scheduled_at')).toISOString(), reason: text('reason') || null, status: 'Scheduled' }; }
+    if (modal === 'prescription') { table = 'prescriptions'; payload = { appointment_id: text('appointment_id'), diagnosis: text('diagnosis'), notes: text('notes') || null }; }
+    if (modal === 'bill') { table = 'bills'; payload = { appointment_id: text('appointment_id'), amount: Number(text('amount')), status: text('status'), due_at: text('due_at') || null }; }
+    const { error } = await supabase.from(table).insert(payload);
+    if (error) { setNotice(error.message); return; }
+    setModal(null); setNotice('Record saved successfully.'); await refresh();
+  };
+  const removePatient = async (id: string) => { if (!window.confirm('Delete this patient record?')) return; const { error } = await supabase.from('patients').delete().eq('id', id); setNotice(error ? error.message : 'Patient record deleted.'); await refresh(); };
+  const setAppointmentStatus = async (id: string, status: string) => { const { error } = await supabase.from('appointments').update({ status }).eq('id', id); setNotice(error ? error.message : `Appointment marked ${status.toLowerCase()}.`); await refresh(); };
+
+  const actionButton = (label: string, kind: NonNullable<typeof modal> = 'appointment') => <button className="button-primary" onClick={() => setModal(kind)}><Plus size={17} />{label}</button>;
+  return <div className="app-shell">
+    {mobileOpen && <button className="mobile-scrim" onClick={() => setMobileOpen(false)} aria-label="Close navigation" />}
+    <aside className={`sidebar ${mobileOpen ? 'sidebar-open' : ''}`}>
+      <div className="brand"><div className="brand-icon"><Activity size={22} strokeWidth={2.6} /></div><div><b>CareLedger</b><span>CLINIC OPERATIONS</span></div><button className="mobile-close" onClick={() => setMobileOpen(false)}><X size={19} /></button></div>
+      <div className="workspace-label">WORKSPACE</div><nav className="nav-list">{nav.map(({ label, icon: Icon }) => <button key={label} className={`nav-item ${section === label ? 'nav-active' : ''}`} onClick={() => { setSection(label); setQuery(''); setMobileOpen(false); }}><Icon size={18} /><span>{label}</span>{label === 'Appointments' && <span className="nav-count">{todaysAppointments.length}</span>}</button>)}</nav>
+      <div className="sidebar-bottom"><div className="secure-note"><ShieldCheck size={17} /><span>Secure workspace</span><span className="live-dot" /></div><button className="nav-item settings-item"><Settings2 size={18} /><span>Settings</span></button><div className="profile"><div className="profile-avatar">AM</div><div><b>Alex Morgan</b><span>Clinic administrator</span></div><MoreHorizontal size={20} /></div></div>
+    </aside>
+    <main className="main-area"><header className="topbar"><button className="mobile-menu" onClick={() => setMobileOpen(true)}><Menu size={21} /></button><div className="breadcrumb">CareLedger <span>/</span> <b>{section}</b></div><div className="topbar-actions"><div className="search-box"><Search size={17} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search anything..." /><kbd>⌘ K</kbd></div><button className="icon-button notification" aria-label="Notifications"><Bell size={19} /><i /></button><div className="top-divider" /><div className="today-label"><span>Today</span><b>{new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</b></div></div></header>
+      <div className="page-content">
+        {notice && <div className={`notice ${notice.startsWith('Database:') || notice.includes('violates') ? 'notice-error' : ''}`} role="status">{notice}<button onClick={() => setNotice('')}><X size={15} /></button></div>}
+        <section className="welcome-row"><div><div className="eyebrow"><span className="live-dot" /> THURSDAY, {new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }).toUpperCase()}</div><h1>{section === 'Overview' ? <>Good morning, <em>Alex</em></> : section}</h1><p>{section === 'Overview' ? 'Here’s what’s happening at your clinic today.' : `Manage your clinic’s ${section.toLowerCase()} records.`}</p></div><div className="header-actions">{actionButton(section === 'Overview' ? 'New appointment' : `Add ${section === 'Patients' ? 'patient' : section === 'Doctors' ? 'doctor' : section === 'Billing' ? 'bill' : section === 'Prescriptions' ? 'prescription' : 'appointment'}`, section === 'Patients' ? 'patient' : section === 'Doctors' ? 'doctor' : section === 'Billing' ? 'bill' : section === 'Prescriptions' ? 'prescription' : 'appointment')}<button className="more-button"><MoreHorizontal size={20} /></button></div></section>
+        {section === 'Overview' && <><section className="stat-grid">
+          <StatCard icon={<CalendarDays size={19} />} tint="teal" label="Appointments today" value={String(todaysAppointments.length)} trend="Live schedule" up /><StatCard icon={<Users size={19} />} tint="blue" label="Total patients" value={patients.length.toLocaleString()} trend="Patient records" up /><StatCard icon={<Stethoscope size={19} />} tint="purple" label="Active doctors" value={String(doctors.length)} trend="On your team" up /><StatCard icon={<Activity size={19} />} tint="amber" label="Outstanding bills" value={money(pendingBills.reduce((n, b) => n + Number(b.amount), 0))} trend={`${pendingBills.length} unpaid invoices`} up={false} />
+        </section><div className="content-grid"><section className="panel appointments-panel"><div className="panel-heading"><div><h2>Today’s appointments</h2><p>Your clinic schedule at a glance</p></div><button className="text-link" onClick={() => setSection('Appointments')}>View schedule <ChevronRight size={15} /></button></div>
+          <div className="appointment-list">{loading ? <div className="empty-state">Loading your clinic records…</div> : todaysAppointments.length ? todaysAppointments.slice(0, 5).map((item, i) => <AppointmentRow key={item.id} appointment={item} index={i} onStatus={setAppointmentStatus} />) : <div className="empty-state"><div className="empty-icon"><CalendarDays size={22} /></div><b>No appointments today</b><span>New bookings will appear here.</span>{actionButton('Schedule appointment')}</div>}</div>
+        </section><aside className="right-column"><section className="panel workload-panel"><div className="panel-heading"><div><h2>Clinic snapshot</h2><p>A quick look at your records</p></div><button className="subtle-icon"><MoreHorizontal size={18} /></button></div><div className="snapshot-row"><div className="snapshot-icon teal-bg"><Users size={17} /></div><span>Patients registered</span><b>{patients.length}</b></div><div className="snapshot-row"><div className="snapshot-icon blue-bg"><Stethoscope size={17} /></div><span>Available doctors</span><b>{doctors.length}</b></div><div className="snapshot-row"><div className="snapshot-icon amber-bg"><FileText size={17} /></div><span>Pending invoices</span><b>{pendingBills.length}</b></div><div className="revenue-card"><div><span>Collected revenue</span><b>{money(revenue)}</b></div><div className="revenue-change"><ArrowUpRight size={16} /> Paid</div></div></section><section className="tip-card"><div className="tip-icon"><ShieldCheck size={18} /></div><div><b>Care, well organized.</b><p>All clinic records are kept together in your secure workspace.</p></div></section></aside></div><section className="panel recent-panel"><div className="panel-heading"><div><h2>Recent patients</h2><p>Recently added to your records</p></div><button className="text-link" onClick={() => setSection('Patients')}>View all patients <ChevronRight size={15} /></button></div><PatientTable rows={patients.slice(0, 4)} onDelete={removePatient} /></section></>}
+        {section === 'Appointments' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Appointment schedule</h2><p>{filteredAppointments.length} records in your schedule</p></div><button className="subtle-icon"><ChevronLeft size={17} /><span>This week</span><ChevronDown size={15} /><ChevronRight size={17} /></button></div><AppointmentsTable rows={filteredAppointments} onStatus={setAppointmentStatus} onAdd={() => setModal('appointment')} /></section>}
+        {section === 'Patients' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Patient directory</h2><p>{filteredPatients.length} registered patients</p></div>{actionButton('Add patient', 'patient')}</div><PatientTable rows={filteredPatients} onDelete={removePatient} /></section>}
+        {section === 'Doctors' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Care team</h2><p>{doctors.length} doctors in your clinic</p></div>{actionButton('Add doctor', 'doctor')}</div><DoctorTable rows={doctors} /></section>}
+        {section === 'Prescriptions' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Prescriptions</h2><p>Diagnoses and care notes linked to appointments</p></div>{actionButton('Add prescription', 'prescription')}</div><PrescriptionTable rows={prescriptions} /></section>}
+        {section === 'Billing' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Billing records</h2><p>{bills.length} invoices · {money(revenue)} collected</p></div>{actionButton('Create bill', 'bill')}</div><BillingTable rows={bills} /></section>}
+        <footer className="footer"><span>© 2025 CareLedger Health Systems</span><span><i className="live-dot" /> All systems operational</span></footer>
       </div>
-      <MadeWithDyad />
-    </div>
-  );
-};
-
-export default Index;
+    </main>
+    {modal && <Modal type={modal} patients={patients} doctors={doctors} appointments={appointments} onClose={() => setModal(null)} onSave={save} />}
+  </div>;
+}
+function StatCard({ icon, tint, label, value, trend, up }: { icon: React.ReactNode; tint: string; label: string; value: string; trend: string; up: boolean }) { return <article className="stat-card"><div className="stat-top"><span className={`stat-icon ${tint}`}>{icon}</span><button className="stat-menu"><MoreHorizontal size={19} /></button></div><span className="stat-label">{label}</span><div className="stat-bottom"><strong>{value}</strong><span className={`stat-trend ${up ? 'positive' : 'neutral'}`}>{up ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}{trend}</span></div></article>; }
+function AppointmentRow({ appointment: a, index, onStatus }: { appointment: Appointment; index: number; onStatus: (id: string, status: string) => void }) { const [open, setOpen] = useState(false); return <div className="appointment-row"><div className="time-col"><b>{new Date(a.scheduled_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</b><span>{index === 0 ? 'NOW' : 'UPCOMING'}</span></div><div className={`person-avatar avatar-${index % 5}`}>{initials(a.patients?.full_name)}</div><div className="appointment-person"><b>{a.patients?.full_name || 'Patient'}</b><span>{a.doctors?.full_name || 'Doctor'} <i>·</i> {a.doctors?.specialization || 'Care team'}</span></div><span className={`status-pill ${a.status.toLowerCase().replace(' ', '-')}`}>{a.status}</span><div className="row-menu-wrap"><button className="row-menu" onClick={() => setOpen(!open)}><MoreHorizontal size={18} /></button>{open && <div className="row-menu-pop">{['Checked in', 'Completed', 'Cancelled'].map(s => <button key={s} onClick={() => { setOpen(false); onStatus(a.id, s); }}>{s}</button>)}</div>}</div></div>; }
+function PatientTable({ rows, onDelete }: { rows: PatientRow[]; onDelete: (id: string) => void }) { return <div className="table-scroll"><table><thead><tr><th>PATIENT</th><th>CONTACT</th><th>DATE OF BIRTH</th><th>GENDER</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{rows.map((p, i) => <tr key={p.id}><td><div className="table-person"><div className={`person-avatar avatar-${i % 5}`}>{initials(p.full_name)}</div><b>{p.full_name}</b></div></td><td><span>{p.phone || p.email || '—'}</span></td><td>{p.date_of_birth ? dateLabel(p.date_of_birth) : '—'}</td><td>{p.gender || '—'}</td><td><button className="row-menu" aria-label={`Delete ${p.full_name}`} onClick={() => onDelete(p.id)}><MoreHorizontal size={18} /></button></td></tr>)}</tbody></table>{rows.length === 0 && <EmptyRows label="No patient records yet" />}</div>; }
+function AppointmentsTable({ rows, onStatus, onAdd }: { rows: Appointment[]; onStatus: (id: string, status: string) => void; onAdd: () => void }) { return <div className="table-scroll"><table><thead><tr><th>DATE & TIME</th><th>PATIENT</th><th>DOCTOR</th><th>REASON</th><th>STATUS</th><th>ACTION</th></tr></thead><tbody>{rows.map(a => <tr key={a.id}><td>{dateLabel(a.scheduled_at)}<span className="cell-sub">{new Date(a.scheduled_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span></td><td><div className="table-person"><div className="person-avatar avatar-1">{initials(a.patients?.full_name)}</div><b>{a.patients?.full_name || '—'}</b></div></td><td>{a.doctors?.full_name || '—'}<span className="cell-sub">{a.doctors?.specialization || ''}</span></td><td>{a.reason || '—'}</td><td><span className={`status-pill ${a.status.toLowerCase().replace(' ', '-')}`}>{a.status}</span></td><td><select className="status-select" value={a.status} onChange={e => onStatus(a.id, e.target.value)} aria-label="Change appointment status">{['Scheduled', 'Checked in', 'Completed', 'Cancelled'].map(s => <option key={s}>{s}</option>)}</select></td></tr>)}</tbody></table>{rows.length === 0 && <EmptyRows label="No appointments found" action={onAdd} />}</div>; }
+function DoctorTable({ rows }: { rows: DoctorRow[] }) { return <div className="table-scroll"><table><thead><tr><th>DOCTOR</th><th>SPECIALIZATION</th><th>CONTACT</th><th>CONSULTATION FEE</th></tr></thead><tbody>{rows.map((d, i) => <tr key={d.id}><td><div className="table-person"><div className={`person-avatar avatar-${i % 5}`}>{initials(d.full_name)}</div><b>{d.full_name}</b></div></td><td><span className="specialty-chip">{d.specialization}</span></td><td>{d.phone || d.email || '—'}</td><td className="fee-cell">{money(Number(d.consultation_fee))}</td></tr>)}</tbody></table>{rows.length === 0 && <EmptyRows label="No doctors added yet" />}</div>; }
+function PrescriptionTable({ rows }: { rows: { id: string; diagnosis: string; prescribed_at: string; appointments?: { patients?: Patient; doctors?: Doctor } }[] }) { return <div className="table-scroll"><table><thead><tr><th>PATIENT</th><th>DIAGNOSIS</th><th>DOCTOR</th><th>DATE</th></tr></thead><tbody>{rows.map((r, i) => <tr key={r.id}><td><div className="table-person"><div className={`person-avatar avatar-${i % 5}`}>{initials(r.appointments?.patients?.full_name)}</div><b>{r.appointments?.patients?.full_name || '—'}</b></div></td><td>{r.diagnosis}</td><td>{r.appointments?.doctors?.full_name || '—'}</td><td>{dateLabel(r.prescribed_at)}</td></tr>)}</tbody></table>{rows.length === 0 && <EmptyRows label="No prescriptions recorded" />}</div>; }
+function BillingTable({ rows }: { rows: Bill[] }) { return <div className="table-scroll"><table><thead><tr><th>INVOICE</th><th>PATIENT</th><th>DOCTOR</th><th>ISSUED</th><th>AMOUNT</th><th>STATUS</th></tr></thead><tbody>{rows.map(b => <tr key={b.id}><td className="invoice-number">INV-{b.id.slice(0, 6).toUpperCase()}</td><td>{b.appointments?.patients?.full_name || '—'}</td><td>{b.appointments?.doctors?.full_name || '—'}</td><td>{dateLabel(b.issued_at)}</td><td className="fee-cell">{money(Number(b.amount))}</td><td><span className={`status-pill ${b.status.toLowerCase()}`}>{b.status}</span></td></tr>)}</tbody></table>{rows.length === 0 && <EmptyRows label="No billing records yet" />}</div>; }
+function EmptyRows({ label, action }: { label: string; action?: () => void }) { return <div className="empty-state table-empty"><div className="empty-icon"><ClipboardList size={22} /></div><b>{label}</b>{action && <button className="text-link" onClick={action}>Create an appointment <ChevronRight size={15} /></button>}</div>; }
+function Modal({ type, patients, doctors, appointments, onClose, onSave }: { type: 'appointment' | 'patient' | 'doctor' | 'prescription' | 'bill'; patients: PatientRow[]; doctors: DoctorRow[]; appointments: Appointment[]; onClose: () => void; onSave: (event: React.FormEvent<HTMLFormElement>) => void }) {
+  const title = { appointment: 'Schedule appointment', patient: 'Add a patient', doctor: 'Add a doctor', prescription: 'New prescription', bill: 'Create a bill' }[type];
+  const field = (label: string, name: string, required = true, kind = 'text', placeholder = '') => <label className="form-field"><span>{label}</span><input name={name} type={kind} required={required} placeholder={placeholder} /></label>;
+  const select = (label: string, name: string, options: { id: string; name: string }[]) => <label className="form-field"><span>{label}</span><select name={name} required defaultValue=""><option value="" disabled>Select {label.toLowerCase()}</option>{options.map(o => <option value={o.id} key={o.id}>{o.name}</option>)}</select></label>;
+  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><form className="modal-card" onSubmit={onSave}><div className="modal-head"><div><span className="modal-kicker">CARELEDGER · RECORDS</span><h2>{title}</h2></div><button type="button" className="modal-close" onClick={onClose}><X size={20} /></button></div>
+    {type === 'patient' && <div className="form-grid">{field('Full name', 'full_name')}{field('Date of birth', 'date_of_birth', false, 'date')}<label className="form-field"><span>Gender</span><select name="gender" defaultValue=""><option value="">Select gender</option>{['Female', 'Male', 'Non-binary', 'Prefer not to say'].map(g => <option key={g}>{g}</option>)}</select></label>{field('Phone', 'phone', false, 'tel')}{field('Email address', 'email', false, 'email')}{field('Address', 'address', false)}</div>}
+    {type === 'doctor' && <div className="form-grid">{field('Full name', 'full_name')}{field('Specialization', 'specialization', true, 'text', 'e.g. Cardiology')}{field('Phone', 'phone', false, 'tel')}{field('Email address', 'email', false, 'email')}{field('Consultation fee ($)', 'consultation_fee', true, 'number')}</div>}
+    {type === 'appointment' && <div className="form-grid">{select('Patient', 'patient_id', patients.map(p => ({ id: p.id, name: p.full_name })))}{select('Doctor', 'doctor_id', doctors.map(d => ({ id: d.id, name: `${d.full_name} · ${d.specialization}` })))}{field('Date and time', 'scheduled_at', true, 'datetime-local')}{field('Reason for visit', 'reason', false, 'text', 'Brief appointment reason')}</div>}
+    {type === 'prescription' && <div className="form-grid">{select('Appointment', 'appointment_id', appointments.map(a => ({ id: a.id, name: `${a.patients?.full_name || 'Patient'} · ${dateLabel(a.scheduled_at)}` })))}{field('Diagnosis', 'diagnosis')}{field('Notes', 'notes', false)}</div>}
+    {type === 'bill' && <div className="form-grid">{select('Appointment', 'appointment_id', appointments.map(a => ({ id: a.id, name: `${a.patients?.full_name || 'Patient'} · ${dateLabel(a.scheduled_at)}` })))}{field('Amount ($)', 'amount', true, 'number')}{field('Due date', 'due_at', false, 'date')}<label className="form-field"><span>Payment status</span><select name="status" defaultValue="Unpaid"><option>Unpaid</option><option>Paid</option><option>Overdue</option></select></label></div>}
+    {(type === 'appointment' && (patients.length === 0 || doctors.length === 0)) && <div className="form-warning">Add at least one patient and one doctor before scheduling an appointment.</div>}
+    {(type === 'prescription' || type === 'bill') && appointments.length === 0 && <div className="form-warning">Create an appointment first to link this record.</div>}
+    <div className="modal-actions"><button type="button" className="button-secondary" onClick={onClose}>Cancel</button><button className="button-primary" type="submit"><Plus size={16} /> Save record</button></div></form></div>;
+}
